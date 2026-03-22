@@ -1,0 +1,22 @@
+# TensorFlow with GPU support (auto-detects NVIDIA CUDA / AMD ROCm)
+# NVIDIA: requires CUDA Toolkit 11.8+ and cuDNN 8.6+
+# AMD:    requires ROCm 5.4+ (tensorflow-rocm available separately)
+tensorflow[and-cuda]
+
+# NVIDIA GPU utilities (optional — for monitoring GPU during training)
+# Uncomment if you have NVIDIA GPU:
+# nvidia-pyindex
+# nvidia-tensorrt
+
+scikit-learn
+opencv-python-headless
+Pillow
+albumentations
+librosa
+soundfile
+numpy
+pandas
+matplotlib
+seaborn
+streamlit
+tqdm
