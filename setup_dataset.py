@@ -11,6 +11,7 @@ Usage:
 
 import os
 import sys
+import time
 import argparse
 import logging
 
@@ -24,6 +25,29 @@ logger = logging.getLogger('setup_dataset')
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATASET_DIR = os.path.join(BASE_DIR, "dataset")
+
+
+def task_start(task_name):
+    """Print a clear banner when a task starts."""
+    timestamp = time.strftime('%Y-%m-%d %H:%M:%S')
+    logger.info("")
+    logger.info("╔" + "═" * 68 + "╗")
+    logger.info(f"║  [TASK START] {task_name:<52} ║")
+    logger.info(f"║  Started at: {timestamp:<53} ║")
+    logger.info("╚" + "═" * 68 + "╝")
+    return time.time()
+
+
+def task_end(task_name, start_time):
+    """Print a clear banner when a task ends."""
+    elapsed = time.time() - start_time
+    timestamp = time.strftime('%Y-%m-%d %H:%M:%S')
+    logger.info("╔" + "═" * 68 + "╗")
+    logger.info(f"║  [TASK END]   {task_name:<52} ║")
+    logger.info(f"║  Finished at: {timestamp:<52} ║")
+    logger.info(f"║  Duration: {elapsed:.1f}s{' ' * (56 - len(f'{elapsed:.1f}s'))} ║")
+    logger.info("╚" + "═" * 68 + "╝")
+    logger.info("")
 
 
 def create_directory_structure():
@@ -178,14 +202,26 @@ def main():
 
     args = parser.parse_args()
 
+    t = task_start("Creating Dataset Directory Structure")
     print("\nSetting up dataset directory structure...\n")
     create_directory_structure()
+    task_end("Creating Dataset Directory Structure", t)
 
     if args.generate_samples:
         print("\nGenerating synthetic sample data for pipeline testing...\n")
+
+        t = task_start("Generating Sample Images")
         generate_sample_images()
+        task_end("Generating Sample Images", t)
+
+        t = task_start("Generating Sample Audio")
         generate_sample_audio()
+        task_end("Generating Sample Audio", t)
+
+        t = task_start("Generating Sample Videos")
         generate_sample_videos()
+        task_end("Generating Sample Videos", t)
+
         print("\nSample data generated! You can now test the pipeline with:")
         print("   python train.py --mode image")
         print("   python train.py --mode audio")

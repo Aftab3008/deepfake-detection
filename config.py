@@ -31,8 +31,10 @@ if ENABLE_MIXED_PRECISION and gpus:
     except Exception as e:
         print(f"⚠️ Mixed precision not available: {e}")
 
-# Enable XLA JIT compilation for extra GPU optimization
-tf.config.optimizer.set_jit(True)
+# XLA JIT compilation — DISABLED on Windows with Conda CUDA
+# Conda's cudatoolkit doesn't include ptxas.exe / libdevice.10.bc that XLA needs.
+# Enable only if you have the full NVIDIA CUDA Toolkit installed from nvidia.com.
+# tf.config.optimizer.set_jit(True)
 
 # ─── Project Paths ────────────────────────────────────────────────────────────
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -88,6 +90,13 @@ WEIGHT_DECAY = 1e-5              # L2 regularization
 FINE_TUNE_EPOCHS = 50
 FINE_TUNE_LR = 1e-5              # 10x lower LR for fine-tuning
 FINE_TUNE_LAYERS = 100           # Unfreeze last N layers of base model
+
+# ─── Robust Overfitting Prevention ────────────────────────────────────────────
+GRADIENT_CLIP_NORM = 1.0         # Clip gradients to prevent exploding gradients
+COSINE_DECAY_ALPHA = 0.01        # Minimum LR ratio for cosine annealing schedule
+SWA_START_FRACTION = 0.75        # Start Stochastic Weight Averaging at 75% of training
+MAX_NORM_CONSTRAINT = 3.0        # MaxNorm kernel constraint on dense layers
+NOISE_STDDEV = 0.01              # GaussianNoise stddev injected during training
 
 # ─── Class Labels ────────────────────────────────────────────────────────────
 CLASS_LABELS = {0: "REAL", 1: "FAKE"}

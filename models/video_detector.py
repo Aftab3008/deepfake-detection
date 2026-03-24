@@ -15,17 +15,19 @@ from tensorflow.keras.applications import InceptionResNetV2
 from tensorflow.keras.layers import (
     Input, TimeDistributed, GlobalAveragePooling2D,
     LSTM, Bidirectional, Dense, Dropout, BatchNormalization,
-    Attention, Concatenate, GlobalAveragePooling1D
+    Attention, Concatenate, GlobalAveragePooling1D, GaussianNoise
 )
 from tensorflow.keras.models import Model, load_model
 from tensorflow.keras.optimizers import Adam
 from tensorflow.keras.regularizers import l2
+from tensorflow.keras.constraints import MaxNorm
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from data.preprocessing import preprocess_video, preprocess_image, extract_frames
 from config import (
     VIDEO_MODEL_PATH, CONFIDENCE_THRESHOLD, VIDEO_NUM_FRAMES,
-    LEARNING_RATE, LABEL_SMOOTHING, WEIGHT_DECAY
+    LEARNING_RATE, LABEL_SMOOTHING, WEIGHT_DECAY,
+    GRADIENT_CLIP_NORM, MAX_NORM_CONSTRAINT, NOISE_STDDEV
 )
 
 logger = logging.getLogger(__name__)
@@ -56,6 +58,7 @@ def build_video_model(num_frames=20, frame_shape=(299, 299, 3), weights='imagene
     lr = learning_rate or LEARNING_RATE
     ls = label_smoothing if label_smoothing is not None else LABEL_SMOOTHING
     wd = weight_decay or WEIGHT_DECAY
+    mn = MAX_NORM_CONSTRAINT
 
     # Per-frame feature extractor
     base_model = InceptionResNetV2(
@@ -73,7 +76,9 @@ def build_video_model(num_frames=20, frame_shape=(299, 299, 3), weights='imagene
 
     # Sequence model
     sequence_input = Input(shape=(num_frames, *frame_shape))
-    features = TimeDistributed(feature_extractor)(sequence_input)
+    # GaussianNoise injection — acts as a regularizer during training only
+    noisy_input = GaussianNoise(NOISE_STDDEV)(sequence_input)
+    features = TimeDistributed(feature_extractor)(noisy_input)
 
     # Bidirectional LSTM captures forward + backward temporal patterns
     lstm_out = Bidirectional(
@@ -88,11 +93,13 @@ def build_video_model(num_frames=20, frame_shape=(299, 299, 3), weights='imagene
     x = GlobalAveragePooling1D()(x)
 
     # Classification head
-    x = Dense(512, activation='relu', kernel_regularizer=l2(wd))(x)
+    x = Dense(512, activation='relu', kernel_regularizer=l2(wd),
+              kernel_constraint=MaxNorm(mn))(x)
     x = BatchNormalization()(x)
     x = Dropout(0.5)(x)
 
-    x = Dense(256, activation='relu', kernel_regularizer=l2(wd))(x)
+    x = Dense(256, activation='relu', kernel_regularizer=l2(wd),
+              kernel_constraint=MaxNorm(mn))(x)
     x = BatchNormalization()(x)
     x = Dropout(0.4)(x)
 
@@ -101,7 +108,7 @@ def build_video_model(num_frames=20, frame_shape=(299, 299, 3), weights='imagene
     model = Model(inputs=sequence_input, outputs=outputs, name='video_deepfake_detector')
 
     model.compile(
-        optimizer=Adam(learning_rate=lr),
+        optimizer=Adam(learning_rate=lr, clipnorm=GRADIENT_CLIP_NORM),
         loss=tf.keras.losses.BinaryCrossentropy(label_smoothing=ls),
         metrics=['accuracy', tf.keras.metrics.AUC(name='auc'),
                  tf.keras.metrics.Precision(name='precision'),
@@ -155,7 +162,7 @@ def unfreeze_for_fine_tuning(model, num_layers_to_unfreeze=100, fine_tune_lr=1e-
     logger.info(f"Video fine-tuning: unfroze {unfrozen}/{total_layers} base layers")
 
     model.compile(
-        optimizer=Adam(learning_rate=fine_tune_lr),
+        optimizer=Adam(learning_rate=fine_tune_lr, clipnorm=GRADIENT_CLIP_NORM),
         loss=model.loss,
         metrics=['accuracy', tf.keras.metrics.AUC(name='auc'),
                  tf.keras.metrics.Precision(name='precision'),

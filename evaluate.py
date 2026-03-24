@@ -13,6 +13,7 @@ Usage:
 
 import os
 import json
+import time
 import argparse
 import logging
 
@@ -40,6 +41,33 @@ logging.basicConfig(
     datefmt='%Y-%m-%d %H:%M:%S'
 )
 logger = logging.getLogger('evaluate')
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# TASK BANNER UTILITY
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def task_start(task_name):
+    """Print a clear banner when a task starts."""
+    timestamp = time.strftime('%Y-%m-%d %H:%M:%S')
+    logger.info("")
+    logger.info("╔" + "═" * 68 + "╗")
+    logger.info(f"║  [TASK START] {task_name:<52} ║")
+    logger.info(f"║  Started at: {timestamp:<53} ║")
+    logger.info("╚" + "═" * 68 + "╝")
+    return time.time()
+
+
+def task_end(task_name, start_time):
+    """Print a clear banner when a task ends."""
+    elapsed = time.time() - start_time
+    timestamp = time.strftime('%Y-%m-%d %H:%M:%S')
+    logger.info("╔" + "═" * 68 + "╗")
+    logger.info(f"║  [TASK END]   {task_name:<52} ║")
+    logger.info(f"║  Finished at: {timestamp:<52} ║")
+    logger.info(f"║  Duration: {elapsed:.1f}s{' ' * (56 - len(f'{elapsed:.1f}s'))} ║")
+    logger.info("╚" + "═" * 68 + "╝")
+    logger.info("")
 
 
 def load_test_data(mode_name):
@@ -84,9 +112,7 @@ def load_fresh_test_data(mode_name):
 
 def evaluate_model(mode_name, model_path):
     """Run full evaluation on a trained model."""
-    logger.info("=" * 70)
-    logger.info(f"  EVALUATING {mode_name.upper()} DETECTOR")
-    logger.info("=" * 70)
+    t_total = task_start(f"Evaluating {mode_name.upper()} Detector")
 
     # Check model exists
     if not os.path.exists(model_path):
@@ -94,27 +120,36 @@ def evaluate_model(mode_name, model_path):
             f"Model not found: {model_path}\n"
             f"Train first: python train.py --mode {mode_name}"
         )
+        task_end(f"Evaluating {mode_name.upper()} Detector", t_total)
         return None
 
-    # Load model
+    # ── Load model ──
+    t = task_start(f"Loading {mode_name.upper()} Model")
     logger.info(f"Loading model: {model_path}")
     model = load_model(model_path)
     logger.info(f"Model loaded — {model.count_params():,} parameters")
+    task_end(f"Loading {mode_name.upper()} Model", t)
 
-    # Load test data
+    # ── Load test data ──
+    t = task_start(f"Loading {mode_name.upper()} Test Data")
     X_test, y_test = load_test_data(mode_name)
     if X_test is None:
         X_test, y_test = load_fresh_test_data(mode_name)
     if X_test is None:
+        task_end(f"Loading {mode_name.upper()} Test Data", t)
+        task_end(f"Evaluating {mode_name.upper()} Detector", t_total)
         return None
-
     logger.info(f"Test set: {len(X_test)} samples (Real: {np.sum(y_test == 0)}, Fake: {np.sum(y_test == 1)})")
+    task_end(f"Loading {mode_name.upper()} Test Data", t)
 
-    # Run predictions
+    # ── Run inference ──
+    t = task_start(f"Running Inference on {mode_name.upper()} Test Set")
     logger.info("Running inference on test set...")
     y_pred_probs = model.predict(X_test, verbose=1).flatten()
+    task_end(f"Running Inference on {mode_name.upper()} Test Set", t)
 
-    # Compute metrics
+    # ── Compute metrics ──
+    t = task_start(f"Computing {mode_name.upper()} Metrics & Generating Reports")
     metrics = compute_metrics(y_test, y_pred_probs)
 
     # Print detailed report
@@ -177,7 +212,10 @@ def evaluate_model(mode_name, model_path):
         json.dump(report, f, indent=2)
     logger.info(f"📁 Report saved: {report_path}")
 
+    task_end(f"Computing {mode_name.upper()} Metrics & Generating Reports", t)
     logger.info("█" * 70)
+
+    task_end(f"Evaluating {mode_name.upper()} Detector", t_total)
     return metrics
 
 
@@ -219,6 +257,8 @@ Output:
 
     modes = ['image', 'audio', 'video'] if args.mode == 'all' else [args.mode]
 
+    t_total = task_start("Evaluation Pipeline")
+
     all_results = {}
     for mode in modes:
         metrics = evaluate_model(mode, model_map[mode])
@@ -239,6 +279,7 @@ Output:
             )
 
     logger.info(f"\n📁 All results saved to: {RESULTS_DIR}")
+    task_end("Evaluation Pipeline", t_total)
 
 
 if __name__ == '__main__':

@@ -14,17 +14,19 @@ import tensorflow as tf
 from tensorflow.keras.layers import (
     Input, Conv1D, MaxPooling1D, GlobalAveragePooling1D,
     Dense, Dropout, BatchNormalization, SpatialDropout1D,
-    Add, Activation
+    Add, Activation, GaussianNoise
 )
 from tensorflow.keras.models import Model, load_model
 from tensorflow.keras.optimizers import Adam
 from tensorflow.keras.regularizers import l2
+from tensorflow.keras.constraints import MaxNorm
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from data.preprocessing import preprocess_audio
 from config import (
     AUDIO_MODEL_PATH, CONFIDENCE_THRESHOLD,
-    LEARNING_RATE, LABEL_SMOOTHING, WEIGHT_DECAY
+    LEARNING_RATE, LABEL_SMOOTHING, WEIGHT_DECAY,
+    GRADIENT_CLIP_NORM, MAX_NORM_CONSTRAINT, NOISE_STDDEV
 )
 
 logger = logging.getLogger(__name__)
@@ -69,6 +71,7 @@ def build_audio_model(input_shape=None, n_mfcc=40, sr=22050, duration=5,
     lr = learning_rate or LEARNING_RATE
     ls = label_smoothing if label_smoothing is not None else LABEL_SMOOTHING
     wd = weight_decay or WEIGHT_DECAY
+    mn = MAX_NORM_CONSTRAINT
 
     if input_shape is None:
         n_frames = int(sr * duration / 512) + 1
@@ -76,8 +79,11 @@ def build_audio_model(input_shape=None, n_mfcc=40, sr=22050, duration=5,
 
     inputs = Input(shape=input_shape)
 
+    # GaussianNoise injection — acts as a regularizer during training only
+    x = GaussianNoise(NOISE_STDDEV)(inputs)
+
     # Spatial dropout on input features (regularization for sequential data)
-    x = SpatialDropout1D(0.1)(inputs)
+    x = SpatialDropout1D(0.1)(x)
 
     # Block 1
     x = _conv_block(x, 64, 7, wd, pool=True)
@@ -100,15 +106,18 @@ def build_audio_model(input_shape=None, n_mfcc=40, sr=22050, duration=5,
     x = GlobalAveragePooling1D()(x)
 
     # Deeper classification head
-    x = Dense(512, activation='relu', kernel_regularizer=l2(wd))(x)
+    x = Dense(512, activation='relu', kernel_regularizer=l2(wd),
+              kernel_constraint=MaxNorm(mn))(x)
     x = BatchNormalization()(x)
     x = Dropout(0.5)(x)
 
-    x = Dense(256, activation='relu', kernel_regularizer=l2(wd))(x)
+    x = Dense(256, activation='relu', kernel_regularizer=l2(wd),
+              kernel_constraint=MaxNorm(mn))(x)
     x = BatchNormalization()(x)
     x = Dropout(0.4)(x)
 
-    x = Dense(128, activation='relu', kernel_regularizer=l2(wd))(x)
+    x = Dense(128, activation='relu', kernel_regularizer=l2(wd),
+              kernel_constraint=MaxNorm(mn))(x)
     x = BatchNormalization()(x)
     x = Dropout(0.3)(x)
 
@@ -117,7 +126,7 @@ def build_audio_model(input_shape=None, n_mfcc=40, sr=22050, duration=5,
     model = Model(inputs=inputs, outputs=outputs, name='audio_deepfake_detector')
 
     model.compile(
-        optimizer=Adam(learning_rate=lr),
+        optimizer=Adam(learning_rate=lr, clipnorm=GRADIENT_CLIP_NORM),
         loss=tf.keras.losses.BinaryCrossentropy(label_smoothing=ls),
         metrics=['accuracy', tf.keras.metrics.AUC(name='auc'),
                  tf.keras.metrics.Precision(name='precision'),

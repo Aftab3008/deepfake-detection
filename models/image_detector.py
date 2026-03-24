@@ -15,17 +15,19 @@ import tensorflow as tf
 from tensorflow.keras.applications import InceptionResNetV2
 from tensorflow.keras.layers import (
     GlobalAveragePooling2D, Dense, Dropout, Input,
-    BatchNormalization
+    BatchNormalization, GaussianNoise
 )
 from tensorflow.keras.models import Model, load_model
 from tensorflow.keras.optimizers import Adam
 from tensorflow.keras.regularizers import l2
+from tensorflow.keras.constraints import MaxNorm
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from data.preprocessing import preprocess_image
 from config import (
     IMAGE_MODEL_PATH, CLASS_LABELS, CONFIDENCE_THRESHOLD,
-    LEARNING_RATE, LABEL_SMOOTHING, WEIGHT_DECAY
+    LEARNING_RATE, LABEL_SMOOTHING, WEIGHT_DECAY,
+    GRADIENT_CLIP_NORM, MAX_NORM_CONSTRAINT, NOISE_STDDEV
 )
 
 logger = logging.getLogger(__name__)
@@ -56,6 +58,7 @@ def build_image_model(input_shape=(299, 299, 3), weights='imagenet',
     lr = learning_rate or LEARNING_RATE
     ls = label_smoothing if label_smoothing is not None else LABEL_SMOOTHING
     wd = weight_decay or WEIGHT_DECAY
+    mn = MAX_NORM_CONSTRAINT
 
     # Base model — InceptionResNetV2 pretrained on ImageNet
     base_model = InceptionResNetV2(
@@ -67,18 +70,23 @@ def build_image_model(input_shape=(299, 299, 3), weights='imagenet',
 
     # Deeper classification head with BatchNorm + L2 regularization
     inputs = Input(shape=input_shape)
-    x = base_model(inputs, training=False)
+    # GaussianNoise injection — acts as a regularizer during training only
+    x = GaussianNoise(NOISE_STDDEV)(inputs)
+    x = base_model(x, training=False)
     x = GlobalAveragePooling2D()(x)
 
-    x = Dense(1024, activation='relu', kernel_regularizer=l2(wd), name='fc1')(x)
+    x = Dense(1024, activation='relu', kernel_regularizer=l2(wd),
+              kernel_constraint=MaxNorm(mn), name='fc1')(x)
     x = BatchNormalization()(x)
     x = Dropout(0.5)(x)
 
-    x = Dense(512, activation='relu', kernel_regularizer=l2(wd), name='fc2')(x)
+    x = Dense(512, activation='relu', kernel_regularizer=l2(wd),
+              kernel_constraint=MaxNorm(mn), name='fc2')(x)
     x = BatchNormalization()(x)
     x = Dropout(0.4)(x)
 
-    x = Dense(256, activation='relu', kernel_regularizer=l2(wd), name='fc3')(x)
+    x = Dense(256, activation='relu', kernel_regularizer=l2(wd),
+              kernel_constraint=MaxNorm(mn), name='fc3')(x)
     x = BatchNormalization()(x)
     x = Dropout(0.3)(x)
 
@@ -88,7 +96,7 @@ def build_image_model(input_shape=(299, 299, 3), weights='imagenet',
     model = Model(inputs=inputs, outputs=outputs, name='image_deepfake_detector')
 
     model.compile(
-        optimizer=Adam(learning_rate=lr),
+        optimizer=Adam(learning_rate=lr, clipnorm=GRADIENT_CLIP_NORM),
         loss=tf.keras.losses.BinaryCrossentropy(label_smoothing=ls),
         metrics=['accuracy', tf.keras.metrics.AUC(name='auc'),
                  tf.keras.metrics.Precision(name='precision'),
@@ -134,7 +142,7 @@ def unfreeze_for_fine_tuning(model, num_layers_to_unfreeze=100, fine_tune_lr=1e-
 
     # Recompile with lower LR
     model.compile(
-        optimizer=Adam(learning_rate=fine_tune_lr),
+        optimizer=Adam(learning_rate=fine_tune_lr, clipnorm=GRADIENT_CLIP_NORM),
         loss=model.loss,
         metrics=['accuracy', tf.keras.metrics.AUC(name='auc'),
                  tf.keras.metrics.Precision(name='precision'),
